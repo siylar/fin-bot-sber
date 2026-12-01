@@ -5,7 +5,7 @@ from datetime import datetime
 from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart
-from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
+from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton, BotCommand
 from gigachat import GigaChat
 
 # --- НАСТРОЙКИ ---
@@ -196,6 +196,9 @@ async def start_web_server():
 
 async def main():
     await start_web_server()
+    await bot.set_my_commands([
+        BotCommand(command="start", description="Запустить бота и открыть меню")
+    ])
     await bot.delete_webhook(drop_pending_updates=True)
     await dp.start_polling(bot)
 
