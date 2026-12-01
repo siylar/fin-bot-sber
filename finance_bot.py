@@ -44,8 +44,8 @@ async def start(message: Message):
     await message.answer(
         "Привет! Я твой финансовый помощник.\n\n"
         "Как записывать:\n"
-        "• Расход: -150 шоколадки\n"
-        "• Доход: +5000 подработка\n\n"
+        "• Расход: -150 шоколадки (или просто -150)\n"
+        "• Доход: +5000 подработка (или просто +5000)\n\n"
         "Нажимай кнопки снизу, чтобы увидеть итоги, спросить совет у ИИ или очистить записи.",
         reply_markup=kb
     )
@@ -156,13 +156,11 @@ async def add_record(message: Message):
     text = message.text.strip()
     parts = text.split(maxsplit=1)
     
-    if len(parts) < 2:
-        await message.answer("Напиши сумму и название. Пример: -250 шоколадки или +3000 подработка")
-        return
+    amount_str = parts[0]
+    category_raw = parts[1] if len(parts) > 1 else "без категории"
 
-    amount_str, category_raw = parts
     if not (amount_str.startswith("+") or amount_str.startswith("-")):
-        await message.answer("Напиши сумму со знаком + или -. Пример: -250 шоколадки или +3000 подработка")
+        await message.answer("Напиши сумму со знаком + или -. Пример: -250 шоколадки или просто -250")
         return
 
     try:
@@ -179,7 +177,7 @@ async def add_record(message: Message):
         kind = "Доход" if amount > 0 else "Расход"
         await message.answer(f"✅ {kind} записан: {abs(amount):.0f} ₽ ({category})")
     except ValueError:
-        await message.answer("Сумма должна быть числом. Пример: -120 кофе")
+        await message.answer("Сумма должна быть числом. Пример: -120 кофе или просто -120")
 
 # --- МИНИ-САЙТ ДЛЯ ПИНГА ---
 async def handle_ping(request):
