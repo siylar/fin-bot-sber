@@ -33,7 +33,8 @@ conn.commit()
 kb = ReplyKeyboardMarkup(
     keyboard=[
         [KeyboardButton(text="📊 За месяц"), KeyboardButton(text="📅 За год")],
-        [KeyboardButton(text="🧠 ИИ-совет по тратам")]
+        [KeyboardButton(text="🧠 ИИ-совет по тратам")],
+        [KeyboardButton(text="🗑 Очистить расходы"), KeyboardButton(text="🗑 Очистить доходы")]
     ],
     resize_keyboard=True
 )
@@ -45,7 +46,7 @@ async def start(message: Message):
         "Как записывать:\n"
         "• Расход: -150 шоколадки\n"
         "• Доход: +5000 подработка\n\n"
-        "Нажимай кнопки снизу, чтобы увидеть итоги или спросить совет у ИИ.",
+        "Нажимай кнопки снизу, чтобы увидеть итоги, спросить совет у ИИ или очистить записи.",
         reply_markup=kb
     )
 
@@ -83,6 +84,26 @@ async def show_stats(message: Message):
         f"Куда ушли деньги:\n{cats_text}"
     )
 
+@dp.message(F.text == "🗑 Очистить расходы")
+async def clear_expenses(message: Message):
+    cursor.execute("DELETE FROM records WHERE user_id = ? AND amount < 0", (message.from_user.id,))
+    deleted = cursor.rowcount
+    conn.commit()
+    if deleted:
+        await message.answer(f"🗑 Готово! Все твои расходы очищены (удалено записей: {deleted}).")
+    else:
+        await message.answer("У тебя и так нет записанных расходов.")
+
+@dp.message(F.text == "🗑 Очистить доходы")
+async def clear_incomes(message: Message):
+    cursor.execute("DELETE FROM records WHERE user_id = ? AND amount > 0", (message.from_user.id,))
+    deleted = cursor.rowcount
+    conn.commit()
+    if deleted:
+        await message.answer(f"🗑 Готово! Все твои доходы очищены (удалено записей: {deleted}).")
+    else:
+        await message.answer("У тебя и так нет записанных доходов.")
+
 @dp.message(F.text == "🧠 ИИ-совет по тратам")
 async def ai_advice(message: Message):
     current_year = datetime.now().strftime("%Y")
@@ -115,7 +136,11 @@ async def ai_advice(message: Message):
         with GigaChat(credentials=OPENROUTER_API_KEY, verify_ssl_certs=False) as giga:
             models = giga.get_models()
             model_name = models.data[0].id_
-            response = giga.chat({"model": model_name, "messages": [{"role": "user", "content": prompt}]})
+            response = giga.chat({
+                "model": model_name,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.9
+            })
             return response.choices[0].message.content
 
     try:
