@@ -15,6 +15,9 @@ OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY")
 bot = Bot(token=TG_TOKEN)
 dp = Dispatcher()
 
+# Память диалога с ИИ для каждого пользователя
+ai_dialogs = {}
+
 # --- БАЗА ДАННЫХ ---
 conn = sqlite3.connect("finance.db")
 cursor = conn.cursor()
@@ -39,14 +42,26 @@ kb = ReplyKeyboardMarkup(
     resize_keyboard=True
 )
 
+def ask_gigachat_messages(messages_list):
+    with GigaChat(credentials=OPENROUTER_API_KEY, verify_ssl_certs=False) as giga:
+        models = giga.get_models()
+        model_name = models.data[0].id_
+        response = giga.chat({
+            "model": model_name,
+            "messages": messages_list,
+            "temperature": 0.85
+        })
+        return response.choices[0].message.content
+
 @dp.message(CommandStart())
 async def start(message: Message):
+    ai_dialogs.pop(message.from_user.id, None)
     await message.answer(
         "Привет! Я твой финансовый помощник.\n\n"
         "Как записывать:\n"
         "• Расход: -150 шоколадки (или просто -150)\n"
         "• Доход: +5000 подработка (или просто +5000)\n\n"
-        "Нажимай кнопки снизу, чтобы увидеть итоги, спросить совет у ИИ или очистить записи.",
+        "Нажимай кнопки снизу, чтобы увидеть итоги, спросить совет у ИИ (после совета ему можно задавать уточняющие вопросы!) или очистить записи.",
         reply_markup=kb
     )
 
@@ -132,52 +147,72 @@ async def ai_advice(message: Message):
         "Каждый раз предлагай свежие, нестандартные идеи без заезженных фраз. Отвечай коротко и по делу, в 4–5 предложениях."
     )
 
-    def ask_gigachat():
-        with GigaChat(credentials=OPENROUTER_API_KEY, verify_ssl_certs=False) as giga:
-            models = giga.get_models()
-            model_name = models.data[0].id_
-            response = giga.chat({
-                "model": model_name,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.9
-            })
-            return response.choices[0].message.content
+    history = [{"role": "user", "content": prompt}]
 
     try:
-        answer_text = await asyncio.to_thread(ask_gigachat)
-        await wait_msg.edit_text(f"💡 Совет от GigaChat:\n\n{answer_text}")
+        answer_text = await asyncio.to_thread(ask_gigachat_messages, history)
+        history.append({"role": "assistant", "content": answer_text})
+        ai_dialogs[message.from_user.id] = history
+        await wait_msg.edit_text(
+            f"💡 Совет от GigaChat:\n\n{answer_text}\n\n"
+            "💬 _Можешь написать сюда любой уточняющий вопрос по этому совету!_",
+            parse_mode="Markdown"
+        )
     except Exception as e:
         await wait_msg.edit_text(f"Ошибка GigaChat: {e}")
 
 @dp.message()
-async def add_record(message: Message):
+async def handle_text(message: Message):
     if not message.text:
         return
     text = message.text.strip()
     parts = text.split(maxsplit=1)
-    
     amount_str = parts[0]
-    category_raw = parts[1] if len(parts) > 1 else "без категории"
 
-    if not (amount_str.startswith("+") or amount_str.startswith("-")):
-        await message.answer("Напиши сумму со знаком + или -. Пример: -250 шоколадки или просто -250")
+    # Если начинается с + или - -> записываем доход/расход
+    if amount_str.startswith("+") or amount_str.startswith("-"):
+        category_raw = parts[1] if len(parts) > 1 else "без категории"
+        try:
+            amount = float(amount_str.replace(",", "."))
+            category = category_raw.lower().strip()
+            date_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+            cursor.execute(
+                "INSERT INTO records (user_id, amount, category, date) VALUES (?, ?, ?, ?)",
+                (message.from_user.id, amount, category, date_str)
+            )
+            conn.commit()
+
+            kind = "Доход" if amount > 0 else "Расход"
+            await message.answer(f"✅ {kind} записан: {abs(amount):.0f} ₽ ({category})")
+        except ValueError:
+            await message.answer("Сумма должна быть числом. Пример: -120 кофе или просто -120")
         return
 
-    try:
-        amount = float(amount_str.replace(",", "."))
-        category = category_raw.lower().strip()
-        date_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    # Если до этого брали совет ИИ -> отвечаем как продолжение диалога
+    user_id = message.from_user.id
+    if user_id in ai_dialogs:
+        wait_msg = await message.answer("🤔 Думаю над ответом...")
+        history = ai_dialogs[user_id]
+        history.append({"role": "user", "content": text})
+        # Храним последние 10 сообщений, чтобы не перегружать память
+        if len(history) > 10:
+            history = [history[0]] + history[-9:]
+            ai_dialogs[user_id] = history
 
-        cursor.execute(
-            "INSERT INTO records (user_id, amount, category, date) VALUES (?, ?, ?, ?)",
-            (message.from_user.id, amount, category, date_str)
-        )
-        conn.commit()
+        try:
+            answer_text = await asyncio.to_thread(ask_gigachat_messages, history)
+            history.append({"role": "assistant", "content": answer_text})
+            await wait_msg.edit_text(f"💡 {answer_text}")
+        except Exception as e:
+            await wait_msg.edit_text(f"Ошибка GigaChat: {e}")
+        return
 
-        kind = "Доход" if amount > 0 else "Расход"
-        await message.answer(f"✅ {kind} записан: {abs(amount):.0f} ₽ ({category})")
-    except ValueError:
-        await message.answer("Сумма должна быть числом. Пример: -120 кофе или просто -120")
+    # Если диалог с ИИ ещё не открыт и нет знака + или -
+    await message.answer(
+        "Напиши сумму со знаком + или - (например: -250 шоколадки или просто -250),\n"
+        "либо нажми «🧠 ИИ-совет по тратам», чтобы пообщаться с ИИ."
+    )
 
 # --- МИНИ-САЙТ ДЛЯ ПИНГА ---
 async def handle_ping(request):
