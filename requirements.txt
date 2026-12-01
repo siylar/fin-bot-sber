@@ -1,0 +1,3 @@
+aiogram==3.17.0
+aiohttp==3.11.11
+gigachat==0.1.38
