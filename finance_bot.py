@@ -112,8 +112,10 @@ async def ai_advice(message: Message):
     )
 
     def ask_gigachat():
-        with GigaChat(credentials=OPENROUTER_API_KEY, model="GigaChat", verify_ssl_certs=False) as giga:
-            response = giga.chat(prompt)
+        with GigaChat(credentials=OPENROUTER_API_KEY, verify_ssl_certs=False) as giga:
+            models = giga.get_models()
+            model_name = models.data[0].id
+            response = giga.chat({"model": model_name, "messages": [{"role": "user", "content": prompt}]})
             return response.choices[0].message.content
 
     try:
